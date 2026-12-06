@@ -1,0 +1,56 @@
+version: 2.1
+
+jobs:
+  integracion:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    environment:
+      COMPOSE_PROJECT_NAME: inventario-circleci
+    steps:
+      - checkout
+
+      - run:
+          name: Preparar la base de datos de prueba
+          command: |
+            password="$(openssl rand -hex 24)"
+            printf 'export INVENTARIO_DB_PASSWORD=%s\n' "$password" >> "$BASH_ENV"
+
+      - run:
+          name: Construir y levantar los tres servicios
+          command: |
+            docker compose config --quiet
+            docker compose up -d --build --wait --wait-timeout 180
+            docker compose ps
+
+      - run:
+          name: Probar el inventario
+          command: |
+            docker compose cp tests/inventario.test.mjs frontend:/tmp/inventario.test.mjs
+            docker compose exec -T frontend node --test /tmp/inventario.test.mjs
+
+      - run:
+          name: Mostrar registros si falla el trabajo
+          when: on_fail
+          command: |
+            if [ -n "${INVENTARIO_DB_PASSWORD:-}" ]; then
+              docker compose logs --no-color --tail=80
+            fi
+
+      - run:
+          name: Limpiar el entorno de prueba
+          when: always
+          command: |
+            if [ -n "${INVENTARIO_DB_PASSWORD:-}" ]; then
+              docker compose down --volumes
+            fi
+
+workflows:
+  prueba-de-inventario:
+    jobs:
+      - integracion:
+          filters:
+            branches:
+              only:
+                - main
+                - entrega-final-circleci
