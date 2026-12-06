@@ -1,0 +1,49 @@
+name: CI de Inventario Simple
+
+on:
+  push:
+    branches:
+      - main
+      - entrega-final-actions
+
+permissions:
+  contents: read
+
+jobs:
+  integracion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: inventario-actions
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Preparar la base de datos de prueba
+        id: preparar
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "INVENTARIO_DB_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: Construir y levantar los tres servicios
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 180
+          docker compose ps
+
+      - name: Probar el inventario
+        run: |
+          docker compose cp tests/inventario.test.mjs frontend:/tmp/inventario.test.mjs
+          docker compose exec -T frontend node --test /tmp/inventario.test.mjs
+
+      - name: Mostrar registros si falla la prueba
+        if: ${{ failure() && steps.preparar.outcome == 'success' }}
+        run: docker compose logs --no-color --tail=80
+
+      - name: Limpiar el entorno de prueba
+        if: ${{ always() && steps.preparar.outcome == 'success' }}
+        run: docker compose down --volumes
